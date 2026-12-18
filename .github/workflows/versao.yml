@@ -1,0 +1,50 @@
+name: Versão nova
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: versao-${{ github.ref }}
+jobs:
+  gera:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis zstd
+      - run: python3 instalador/gera.py "$RUNNER_TEMP/build"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: ${{ runner.temp }}/build/Instalador-TarefasRS-*.exe
+          if-no-files-found: error
+  testa:
+    needs: gera
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: instalador, path: pronto }
+      - shell: powershell
+        run: ./instalador/testa.ps1 (Get-Item pronto/*.exe).FullName
+  # só publica depois que a mudança é aceita na main, e só se o número da versão mudou
+  publica:
+    needs: testa
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: instalador, path: pronto }
+      - run: |
+          versao=$(sed -n 's/^VERSAO = "\(.*\)"/\1/p' tarefas_rs.py)
+          if gh release view "v$versao" >/dev/null 2>&1; then echo "v$versao já foi publicada"; exit 0; fi
+          gh release create "v$versao" pronto/*.exe --target "$GITHUB_SHA" --title "Tarefas RS $versao" --latest \
+            --notes "Para instalar, baixe o Instalador-TarefasRS-$versao.exe, dê dois cliques e clique em Instalar. Quem já tem o programa recebe sozinho."
