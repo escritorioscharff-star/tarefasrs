@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 NOME = "Tarefas RS"
-VERSAO = "1.0.2"
+VERSAO = "1.0.3"
 REPOSITORIO = "escritorioscharff-star/tarefasrs"
 API_VERSOES = f"https://api.github.com/repos/{REPOSITORIO}/releases/latest"
 ENDERECO_BAIXAR = f"https://github.com/{REPOSITORIO}/releases/download/"
@@ -161,6 +161,20 @@ def busca_versao():
     return None
 
 
+def tentou_hoje(versao: str) -> bool:
+    """Evita ficar reinstalando sem parar se uma atualização falhar."""
+    try:
+        t = json.loads((pasta_dados() / "atualizacao.json").read_text(encoding="utf-8"))
+        return t == {"versao": versao, "dia": date.today().isoformat()}
+    except (OSError, ValueError):
+        return False
+
+
+def anota_tentativa(versao: str) -> None:
+    (pasta_dados() / "atualizacao.json").write_text(
+        json.dumps({"versao": versao, "dia": date.today().isoformat()}), encoding="utf-8")
+
+
 def baixa_versao(nova: dict) -> Path:
     """Baixa o instalador e só aceita se o conteúdo for idêntico ao publicado."""
     destino = Path(tempfile.mkdtemp(prefix="TarefasRS-")) / "Instalador-TarefasRS.exe"
@@ -224,7 +238,9 @@ class Pedido(BaseHTTPRequestHandler):
                 nova = busca_versao() if instalado() else None
             except (OSError, ValueError, KeyError, TypeError):
                 pass                       # sem internet: continua com a versão atual
-            return self.responde(200, json.dumps({"atual": VERSAO, "nova": nova and nova["versao"]}).encode())
+            return self.responde(200, json.dumps({
+                "atual": VERSAO, "nova": nova and nova["versao"],
+                "sozinho": bool(nova) and not tentou_hoje(nova["versao"])}).encode())
         arquivo = WEB / ("index.html" if rota == "/" else rota.lstrip("/"))
         if arquivo.parent != WEB or not arquivo.is_file():
             return self.responde(404)
@@ -253,6 +269,7 @@ class Pedido(BaseHTTPRequestHandler):
                 nova = busca_versao() if instalado() else None
                 if not nova:
                     return self.responde(400)
+                anota_tentativa(nova["versao"])
                 instalador = baixa_versao(nova)
                 self.responde(200, b"{}")
                 return instala_e_fecha(instalador)

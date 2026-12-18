@@ -37,22 +37,43 @@
   const tenta = () => carrega().catch(() => {});
   tenta(); setInterval(tenta, 4000);
 
-  // Aviso de versão nova, no menu lateral
+  // Atualização: instala sozinha ao abrir ou quando ninguém está usando.
+  // Se a pessoa estiver no meio de algo, mostra o botão e espera.
+  const ABERTURA = 30e3, PARADO = 10 * 60e3, abriu = Date.now();
+  let ultimoUso = 0;
+  for (const e of ["keydown", "pointerdown"]) addEventListener(e, () => { ultimoUso = Date.now(); }, true);
+  const livre = () => !document.querySelector("dialog[open]")
+    && ![...document.querySelectorAll(".mais input")].some(i => i.value.trim())
+    && (ultimoUso ? Date.now() - ultimoUso > PARADO : true)
+    && (Date.now() - abriu < ABERTURA || Date.now() - Math.max(abriu, ultimoUso) > PARADO);
+  let sozinho = false, baixando = false;
+  const atualiza = async b => {
+    if (baixando) return;
+    baixando = true; sozinho = false; b.disabled = true;
+    b.textContent = "Atualizando. O programa fecha e abre sozinho…";
+    try { await pede("/api/atualiza", {}); }
+    catch { baixando = false; b.disabled = false; b.textContent = "Não deu certo. Tentar de novo"; }
+  };
   const confereVersao = async () => {
-    if (document.getElementById("atualiza")) return;
     const v = await pede("/api/versao").catch(() => null);
-    if (!v) return;
+    if (!v || baixando) return;
     document.querySelector(".eu").title = "Versão " + v.atual;
     if (!v.nova) return;
-    const b = document.createElement("button");
-    b.id = "atualiza"; b.textContent = `Atualizar para a versão ${v.nova}`;
-    b.style.cssText = "background:#CBB04E;color:#211915;font-weight:500;border-radius:10px;padding:10px 12px;text-align:center";
-    b.onclick = async () => {
-      b.disabled = true; b.textContent = "Baixando. O programa fecha e abre sozinho…";
-      try { await pede("/api/atualiza", {}); b.textContent = "Instalando…"; }
-      catch { b.disabled = false; b.textContent = "Não deu certo. Tentar de novo"; }
-    };
-    document.querySelector(".eu").before(b);
+    let b = document.getElementById("atualiza");
+    if (!b) {
+      b = document.createElement("button");
+      b.id = "atualiza";
+      b.style.cssText = "background:#CBB04E;color:#211915;font-weight:500;border-radius:10px;padding:10px 12px;text-align:center";
+      b.onclick = () => atualiza(b);
+      document.querySelector(".eu").before(b);
+    }
+    b.textContent = `Atualizar para a versão ${v.nova}`;
+    sozinho = v.sozinho;
+    if (sozinho && livre()) atualiza(b);
   };
-  addEventListener("DOMContentLoaded", () => { confereVersao(); setInterval(confereVersao, 4 * 36e5); });
+  addEventListener("DOMContentLoaded", () => {
+    confereVersao();
+    setInterval(confereVersao, 30 * 60e3);
+    setInterval(() => { if (sozinho && livre()) atualiza(document.getElementById("atualiza")); }, 60e3);
+  });
 })();
